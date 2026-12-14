@@ -119,7 +119,9 @@ export function useLivePrice(symbol: string): LivePrice | null {
 
     const connect = () => {
       const encoded = encodeURIComponent(symbol)
-      const ws = new WebSocket(`ws://localhost:8000/ws/price/${encoded}`)
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const wsBase = import.meta.env.VITE_WS_URL || `${wsProtocol}//${window.location.host}`
+      const ws = new WebSocket(`${wsBase}/ws/price/${encoded}`)
       wsRef.current = ws
 
       ws.onmessage = (evt) => {

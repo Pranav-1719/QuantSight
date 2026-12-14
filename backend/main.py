@@ -20,6 +20,8 @@ if str(BASE_DIR) not in sys.path:
 import yfinance as yf
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, Body, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 try:
@@ -61,16 +63,21 @@ class TradeUpdateSchema(BaseModel):
 # ──────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("[QuantSight Terminal API] starting on port 8000...")
+    port = os.environ.get("PORT", "8000")
+    print(f"[QuantSight Terminal API] starting on port {port}...")
     yield
     print("[QuantSight Terminal API] stopped.")
 
 app = FastAPI(title="QuantSight Terminal API", version="2.0.0", lifespan=lifespan)
 
+_default_origins = ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"]
+_env_origins = os.environ.get("ALLOWED_ORIGINS", "")
+_allowed_origins = [o.strip() for o in _env_origins.split(",") if o.strip()] if _env_origins else _default_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials="*" not in _allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -315,6 +322,38 @@ async def websocket_price(websocket: WebSocket, symbol: str):
         manager.disconnect(symbol, websocket)
 
 
+# ──────────────────────────────────────────────
+# Static Frontend Bundle (fallback when Vite dev server is not running)
+# ──────────────────────────────────────────────
+
+FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_frontend_root():
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    return {"status": "ok", "service": "QuantSight Terminal API", "version": "2.0.0"}
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def serve_frontend_spa(full_path: str):
+    if full_path.startswith("api/") or full_path.startswith("ws/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    dist_root = FRONTEND_DIST.resolve()
+    candidate = (FRONTEND_DIST / full_path).resolve()
+    if candidate.is_file() and candidate.is_relative_to(dist_root):
+        return FileResponse(candidate)
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    raise HTTPException(status_code=404, detail="Not found")
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    port = int(os.environ.get("PORT", "8000"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=os.environ.get("RELOAD", "false").lower() == "true")

@@ -4,7 +4,7 @@ import axios from 'axios'
 import type { OHLCVResponse, StrategyResult, MTFResult, NewsItem, LivePrice, JournalTrade, JournalStats, AdaptiveParams } from '@/types'
 
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_URL || '/api',
   timeout: 30_000,
 })
 
