@@ -417,6 +417,9 @@ def analyze_full_strategy(symbol: str, period: str, interval: str) -> dict:
     )
 
     return {
+        "symbol": symbol,
+        "interval": interval,
+        "period": period,
         "signal": signal,
         "signal_display": _signal_display(signal),
         "entry": round(entry, 6),

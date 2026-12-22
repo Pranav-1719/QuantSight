@@ -30,6 +30,7 @@ try:
     from services.news_service import fetch_news
     from services.journal_service import log_trade, update_trade, delete_trade, get_all_trades, get_journal_stats, get_trade_by_id
     from services.ai_adaptive_service import get_adaptive_parameters, confirm_decision
+    from services.ai_chat_service import chat_with_provider
     from services.pca_statarb_service import run_pca_statarb_algorithm, get_statarb_for_single_symbol, UNIVERSES
 except ImportError:
     from backend.services.data_service import fetch_ohlcv, get_live_price
@@ -37,6 +38,7 @@ except ImportError:
     from backend.services.news_service import fetch_news
     from backend.services.journal_service import log_trade, update_trade, delete_trade, get_all_trades, get_journal_stats, get_trade_by_id
     from backend.services.ai_adaptive_service import get_adaptive_parameters, confirm_decision
+    from backend.services.ai_chat_service import chat_with_provider
     from backend.services.pca_statarb_service import run_pca_statarb_algorithm, get_statarb_for_single_symbol, UNIVERSES
 
 class TradeCreateSchema(BaseModel):
@@ -57,6 +59,18 @@ class TradeUpdateSchema(BaseModel):
     pnl: Optional[float] = None
     strategy_notes: Optional[str] = None
     lot_size: Optional[float] = None
+
+class AIChatMessageSchema(BaseModel):
+    role: str
+    content: str
+
+class AIChatRequestSchema(BaseModel):
+    provider: str = "gemini"
+    api_key: str
+    model: Optional[str] = None
+    base_url: Optional[str] = None
+    messages: list[AIChatMessageSchema]
+    context: Optional[dict] = None
 
 # ──────────────────────────────────────────────
 # App
@@ -232,6 +246,23 @@ async def get_adaptive_params():
     try:
         params = get_adaptive_parameters()
         return {"success": True, "data": params}
+    except Exception as e:
+        return {"success": False, "error": str(e), "data": None}
+
+
+@app.post("/api/ai/chat")
+async def ai_chat(payload: AIChatRequestSchema):
+    """Stateless AI assistant endpoint using caller-provided API key."""
+    try:
+        result = chat_with_provider(
+            provider=payload.provider,
+            api_key=payload.api_key,
+            messages=[m.model_dump() if hasattr(m, "model_dump") else m.dict() for m in payload.messages],
+            model=payload.model,
+            base_url=payload.base_url,
+            context=payload.context,
+        )
+        return {"success": True, "data": result}
     except Exception as e:
         return {"success": False, "error": str(e), "data": None}
 

@@ -69,7 +69,7 @@ export function useOHLCV(symbol: string, interval: string, period: string) {
   return useQuery<OHLCVResponse>({
     queryKey:  ['ohlcv', symbol, interval, period],
     queryFn:   () => fetchOHLCV(symbol, interval, period),
-    staleTime: 60_000,
+    staleTime: 15_000,
     refetchInterval: 60_000,
     enabled: !!symbol,
   })
@@ -80,7 +80,7 @@ export function useStrategy(symbol: string, interval: string, period: string) {
   return useQuery<StrategyResult>({
     queryKey:  ['strategy', symbol, interval, period],
     queryFn:   () => fetchStrategy(symbol, interval, period),
-    staleTime: 60_000,
+    staleTime: 15_000,
     refetchInterval: 60_000,
     enabled: !!symbol,
   })
@@ -91,7 +91,7 @@ export function useMTF(symbol: string) {
   return useQuery<MTFResult>({
     queryKey:  ['mtf', symbol],
     queryFn:   () => fetchMTF(symbol),
-    staleTime: 120_000,
+    staleTime: 30_000,
     refetchInterval: 120_000,
     enabled: !!symbol,
   })

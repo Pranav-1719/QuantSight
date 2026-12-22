@@ -185,6 +185,9 @@ export interface StatArbUniverseResponse {
 }
 
 export interface StrategyResult {
+  symbol?:         string
+  interval?:       string
+  period?:         string
   signal:          SignalType
   signal_display:  SignalDisplay
   entry:           number
@@ -324,6 +327,32 @@ export const SYMBOLS: SymbolConfig[] = [
   { label: 'Bitcoin (BTC)',   ticker: 'BTC-USD',   category: 'Crypto',    decimals: 2 },
   { label: 'Ethereum (ETH)',  ticker: 'ETH-USD',   category: 'Crypto',    decimals: 2 },
 ]
+
+export type TVChartStyle = '1' | '9' | '8' | '2' | '3'
+
+export interface ChartTemplate {
+  id: string
+  name: string
+  style: TVChartStyle
+  studies: string[]
+  timezone: string
+}
+
+export type AIChatProvider = 'gemini' | 'openai' | 'groq' | 'openrouter' | 'anthropic' | 'custom'
+
+export interface AIChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  timestamp: number
+}
+
+export interface AIChatConfig {
+  provider: AIChatProvider
+  apiKey: string
+  model: string
+  baseUrl: string
+}
 
 export const INTERVALS: { label: string; value: Interval; period: string }[] = [
   { label: '15m', value: '15m', period: '30d'  },

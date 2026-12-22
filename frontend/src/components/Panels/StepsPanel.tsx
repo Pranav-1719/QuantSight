@@ -26,11 +26,11 @@ export default function StepsPanel({
   const [logging, setLogging] = useState(false)
   const [loggedMsg, setLoggedMsg] = useState<string | null>(null)
 
-  if (!strategy) {
+  if (!strategy || (strategy.symbol && strategy.symbol !== symbol)) {
     return (
       <div className="panel h-full flex flex-col items-center justify-center p-4 text-xs font-mono text-zinc-500">
         <div className="w-3 h-3 bg-white animate-ping mb-3" />
-        <div>EVALUATING STRATEGY STEPS...</div>
+        <div>SYNCING STRATEGY STEPS FOR {symbol}...</div>
       </div>
     )
   }

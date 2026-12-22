@@ -1,7 +1,7 @@
 // api/client.ts — Axios client + typed API calls
 
 import axios from 'axios'
-import type { OHLCVResponse, StrategyResult, MTFResult, NewsItem, LivePrice, JournalTrade, JournalStats, AdaptiveParams } from '@/types'
+import type { OHLCVResponse, StrategyResult, MTFResult, NewsItem, LivePrice, JournalTrade, JournalStats, AdaptiveParams, AIChatConfig } from '@/types'
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -79,4 +79,17 @@ export async function fetchAdaptiveParams(): Promise<AdaptiveParams> {
 export async function fetchStatArbUniverse(category: string = 'India') {
   const { data } = await api.get('/statarb/universe', { params: { category } })
   return data
+}
+
+export async function sendAIChat(payload: {
+  provider: AIChatConfig['provider']
+  api_key: string
+  model?: string
+  base_url?: string
+  messages: { role: 'user' | 'assistant'; content: string }[]
+  context?: Record<string, unknown>
+}): Promise<{ reply: string; model: string; provider: string }> {
+  const { data } = await api.post('/ai/chat', payload, { timeout: 60_000 })
+  if (!data.success) throw new Error(data.error || 'AI request failed')
+  return data.data
 }

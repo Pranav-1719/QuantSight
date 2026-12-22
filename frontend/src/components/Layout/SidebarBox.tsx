@@ -39,8 +39,29 @@ export default function SidebarBox({
   children,
   defaultAutoFit = true,
 }: Props) {
-  const [collapsed, setCollapsed] = useState(false)
-  const [autoFit, setAutoFit] = useState(defaultAutoFit)
+  const storageKey = `quantsight_box_ui_${id}`
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      return raw ? !!JSON.parse(raw).collapsed : false
+    } catch {
+      return false
+    }
+  })
+  const [autoFit, setAutoFit] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      return raw && typeof JSON.parse(raw).autoFit === 'boolean' ? JSON.parse(raw).autoFit : defaultAutoFit
+    } catch {
+      return defaultAutoFit
+    }
+  })
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ collapsed, autoFit }))
+    } catch {}
+  }, [storageKey, collapsed, autoFit])
   const isResizing = useRef(false)
   const startY = useRef(0)
   const startHeight = useRef(height)

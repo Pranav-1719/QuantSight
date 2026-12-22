@@ -9,25 +9,37 @@ import { createJournalTrade } from '@/api/client'
 interface Props {
   strategy: StrategyResult | undefined
   symbol: string
+  interval?: string
   currentPrice: number | null
   decimals?: number
+  syncing?: boolean
   onLogSuccess?: () => void
 }
 
 export default function LiveCallBox({
   strategy,
   symbol,
+  interval = '15m',
   currentPrice,
   decimals = 5,
+  syncing = false,
   onLogSuccess,
 }: Props) {
   const [logging, setLogging] = useState(false)
   const [loggedMsg, setLoggedMsg] = useState<string | null>(null)
 
-  if (!strategy) {
+  const outOfSync =
+    !!strategy &&
+    ((strategy.symbol && strategy.symbol !== symbol) ||
+      (strategy.interval && strategy.interval !== interval))
+
+  if (!strategy || syncing || outOfSync) {
     return (
-      <div className="p-4 text-center text-zinc-500 font-mono text-xs animate-pulse">
-        Awaiting live signal evaluation for {symbol}...
+      <div className="p-5 text-center text-zinc-400 font-mono text-xs border border-border bg-black">
+        <div className="inline-flex items-center gap-2">
+          <span className="w-2 h-2 bg-white animate-ping" />
+          <span>SYNCING PREDICTION WITH {symbol} ({interval.toUpperCase()})...</span>
+        </div>
       </div>
     )
   }
@@ -82,26 +94,26 @@ export default function LiveCallBox({
   return (
     <div className="bg-black text-xs font-mono select-none">
       <div className="p-3 space-y-3">
-        {/* Active Currency Bar */}
-        <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-950 border border-zinc-800 text-2xs">
-          <div className="flex items-center gap-1.5 text-zinc-300">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>ACTIVE CURRENCY: <strong className="text-white text-xs">{symbol}</strong></span>
+        {/* Active Currency & Timeframe Sync Bar */}
+        <div className="flex items-center justify-between px-2.5 py-1.5 bg-zinc-950 border border-border text-2xs">
+          <div className="flex items-center gap-2 text-zinc-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>SYNCED: <strong className="text-white">{symbol} · {interval.toUpperCase()}</strong></span>
           </div>
-          <span className="text-zinc-500 font-bold uppercase">
+          <span className="text-zinc-400 font-bold uppercase">
             {isBuy ? 'LONG CALL' : isSell ? 'SHORT CALL' : 'STANDBY'}
           </span>
         </div>
 
-        {/* ── 1. MAIN LARGE ACTION DIRECTIVE BADGE ── */}
+        {/* ── 1. MAIN ACTION DIRECTIVE CARD ── */}
         <div
           className={clsx(
-            'p-3.5 border-2 flex items-center justify-between transition-all',
+            'p-3 border flex items-center justify-between transition-colors',
             isBuy
-              ? 'bg-emerald-950/40 border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
+              ? 'bg-emerald-950/30 border-emerald-500/60'
               : isSell
-              ? 'bg-red-950/40 border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)]'
-              : 'bg-zinc-950 border-zinc-700'
+              ? 'bg-red-950/30 border-red-500/60'
+              : 'bg-zinc-950 border-border'
           )}
         >
           <div>

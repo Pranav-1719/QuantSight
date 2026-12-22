@@ -1,103 +1,134 @@
-// App.tsx — QuantSight Professional Trading Terminal v2.5
-// Left Side: Actual TradingView Advanced Chart (B&W Candles, White 50 EMA, White/Gray StochRSI, Full Tools)
-// Right Sidebar: Swappable & Adjustable Stacked Boxes with Uncropped Components & Horizontally Scrollable Navbar:
-//  1. [call] What To Do (Large Labeled Directives, Current Call, Live P&L, TV Position Box)
-//  2. [news] Macro News & Economic Calendar (CPI, FOMC, NFP with Actual, Predicted, Previous)
-//  3. [steps] Strategy Steps Checklist (Status Badges)
-//  4. [others] AI Eval & Stat-Arb Confluence
+// App.tsx — QuantSight Trading Terminal
+// Simple, consistent dark workspace with Default TradingView Chart, 1:1 synced predictions,
+// auto-saved chart templates & layout, and a Bring-Your-Own-Key AI Prediction Bot.
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { IChartApi } from 'lightweight-charts'
 
-import type { ChartType, Interval, SymbolConfig, DrawingTool, DrawingElement } from '@/types'
+import type { ChartTemplate, Interval, SymbolConfig } from '@/types'
 import { SYMBOLS, INTERVALS } from '@/types'
-import { useOHLCV, useStrategy, useMTF, useNews, useLivePrice, useJournalStats } from '@/hooks/useData'
+import { useStrategy, useMTF, useNews, useLivePrice, useJournalStats } from '@/hooks/useData'
+import { loadTerminalState, saveTerminalState, DEFAULT_TEMPLATES } from '@/utils/persistence'
 
 import Header from '@/components/Layout/Header'
 import SidebarBox from '@/components/Layout/SidebarBox'
-import ChartToolbar from '@/components/Chart/ChartToolbar'
+import ChartTemplateBar from '@/components/Chart/ChartTemplateBar'
 import TradingViewAdvancedChart from '@/components/Chart/TradingViewAdvancedChart'
-import OnChartCallOverlay from '@/components/Chart/OnChartCallOverlay'
-import DrawingToolbar from '@/components/Chart/DrawingToolbar'
-import DrawingOverlay from '@/components/Chart/DrawingOverlay'
-import MainChart from '@/components/Chart/MainChart'
-import StochRSIChart from '@/components/Chart/StochRSIChart'
 import LiveCallBox from '@/components/Panels/LiveCallBox'
 import StepsPanel from '@/components/Panels/StepsPanel'
 import NewsPanel from '@/components/Panels/NewsPanel'
-import TradeCallPanel from '@/components/Panels/TradeCallPanel'
 import AIConfirmationPanel from '@/components/Panels/AIConfirmationPanel'
+import AIChatPanel from '@/components/Panels/AIChatPanel'
 import StatArbPanel from '@/components/Panels/StatArbPanel'
 import MultiTimeframePanel from '@/components/Panels/MultiTimeframePanel'
 import TradingJournalView from '@/components/Journal/TradingJournalView'
 
-// ── Default symbol & interval ──
 const DEFAULT_SYMBOL = SYMBOLS.find(s => s.ticker === 'EURUSD=X')!
-const DEFAULT_INTERVAL = INTERVALS.find(i => i.value === '15m')!
 
 export default function App() {
   const qc = useQueryClient()
+  const [initial] = useState(() => loadTerminalState(DEFAULT_SYMBOL))
 
-  // ── Top Level View Navigation: Terminal vs Journal ──
-  const [view, setView] = useState<'terminal' | 'journal'>('terminal')
+  const [view, setView] = useState<'terminal' | 'journal'>(initial.view)
+  const [symbol, setSymbol] = useState<SymbolConfig>(initial.symbol)
+  const [customSymbols, setCustomSymbols] = useState<SymbolConfig[]>(initial.customSymbols)
+  const [interval, setTimeframe] = useState<Interval>(initial.interval)
+  const [period, setPeriod] = useState<string>(
+    () => INTERVALS.find(i => i.value === initial.interval)?.period || '30d'
+  )
 
-  // ── Chart Engine: Actual TradingView Advanced Chart vs QuantSight Overlay ──
-  const [chartEngine, setChartEngine] = useState<'tradingview' | 'quantsight'>('tradingview')
+  // Saved chart templates & active template
+  const [templates, setTemplates] = useState<ChartTemplate[]>(initial.templates)
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(initial.activeTemplateId)
+  const [lastSavedAt, setLastSavedAt] = useState<number>(initial.lastSavedAt)
 
-  // ── Customizable Candlestick Colors (Up & Down) ──
-  const [candleUpColor, setCandleUpColor] = useState<string>('#ffffff')
-  const [candleDownColor, setCandleDownColor] = useState<string>('#000000')
+  // Sidebar width, active tab, and stacked box order/heights (auto-saved)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(initial.sidebarWidth)
+  const [activeTab, setActiveTab] = useState<'signal' | 'aichat' | 'mtf' | 'news' | 'stacked'>(initial.activeTab)
+  const [boxOrder, setBoxOrder] = useState<string[]>(initial.boxOrder)
+  const [boxHeights, setBoxHeights] = useState<Record<string, number>>(initial.boxHeights)
 
-  // ── Customizable Stochastic Indicator Colors (%K and %D) ──
-  const [stochKColor, setStochKColor] = useState<string>('#ffffff')
-  const [stochDColor, setStochDColor] = useState<string>('#a1a1aa')
-
-  // ── Terminal State ──
-  const [symbol, setSymbol] = useState<SymbolConfig>(DEFAULT_SYMBOL)
-  const [interval, setTimeframe] = useState<Interval>(DEFAULT_INTERVAL.value)
-  const [period, setPeriod] = useState<string>(DEFAULT_INTERVAL.period)
-  const [chartType, setChartType] = useState<ChartType>('candlestick')
-  const [mainChart, setMainChart] = useState<IChartApi | null>(null)
-
-  // ── Currency / Symbol Switcher with Instant Query Invalidation ──
-  const handleSymbolChange = (newSymbol: SymbolConfig) => {
-    setSymbol(newSymbol)
-    qc.invalidateQueries({ queryKey: ['ohlcv', newSymbol.ticker] })
-    qc.invalidateQueries({ queryKey: ['strategy', newSymbol.ticker] })
-    qc.invalidateQueries({ queryKey: ['mtf', newSymbol.ticker] })
-  }
-
-  // ── Drawing Toolbar State (for Custom Engine) ──
-  const [activeTool, setActiveTool] = useState<DrawingTool>('cursor')
-  const [drawings, setDrawings] = useState<DrawingElement[]>([])
-
-  // ── Right Sidebar Resizable Width ──
-  const [sidebarWidth, setSidebarWidth] = useState<number>(460)
   const isResizingSidebar = useRef(false)
   const startSidebarX = useRef(0)
-  const startSidebarWidth = useRef(460)
+  const startSidebarWidth = useRef(sidebarWidth)
 
-  // ── Right Sidebar Swappable Boxes & Heights ──
-  const [boxOrder, setBoxOrder] = useState<string[]>(['call', 'news', 'steps', 'others'])
-  const [boxHeights, setBoxHeights] = useState<Record<string, number>>({
-    call: 320,
-    news: 360,
-    steps: 320,
-    others: 360,
-  })
+  const activeTemplate =
+    templates.find(t => t.id === activeTemplateId) || templates[0] || DEFAULT_TEMPLATES[0]
 
-  // ── Right Sidebar Tab Focus ──
-  const [activeTab, setActiveTab] = useState<'stacked' | 'call' | 'news' | 'steps' | 'ai' | 'statarb' | 'mtf'>('stacked')
+  // Auto-save all user preferences, chart info, and template changes
+  useEffect(() => {
+    const now = Date.now()
+    setLastSavedAt(now)
+    saveTerminalState({
+      symbol,
+      interval,
+      view,
+      activeTab,
+      sidebarWidth,
+      boxOrder,
+      boxHeights,
+      activeTemplateId,
+      templates,
+      customSymbols,
+      lastSavedAt: now,
+    })
+  }, [symbol, interval, view, activeTab, sidebarWidth, boxOrder, boxHeights, activeTemplateId, templates, customSymbols])
 
-  // ── Interval Handler ──
-  const handleInterval = (iv: Interval) => {
+  const handleSymbolChange = useCallback(
+    (newSymbol: SymbolConfig) => {
+      setSymbol(newSymbol)
+      if (
+        newSymbol.category === 'Custom' &&
+        !SYMBOLS.some(s => s.ticker === newSymbol.ticker) &&
+        !customSymbols.some(s => s.ticker === newSymbol.ticker)
+      ) {
+        setCustomSymbols(prev => [...prev, newSymbol])
+      }
+      qc.invalidateQueries({ queryKey: ['strategy', newSymbol.ticker] })
+      qc.invalidateQueries({ queryKey: ['mtf', newSymbol.ticker] })
+    },
+    [qc, customSymbols]
+  )
+
+  const handleInterval = useCallback((iv: Interval) => {
     setTimeframe(iv)
     const ivConfig = INTERVALS.find(i => i.value === iv)
     if (ivConfig) setPeriod(ivConfig.period)
+  }, [])
+
+  const handleExternalSync = useCallback(
+    (update: { symbol?: string; interval?: Interval }) => {
+      if (update.interval && update.interval !== interval) {
+        handleInterval(update.interval)
+      }
+    },
+    [interval, handleInterval]
+  )
+
+  // Template mutations (auto-saved via useEffect above)
+  const handleUpdateActiveTemplate = (patch: Partial<ChartTemplate>) => {
+    setTemplates(prev =>
+      prev.map(t => (t.id === activeTemplate.id ? { ...t, ...patch } : t))
+    )
   }
 
-  // ── Swapping & Reordering Handlers ──
+  const handleSaveAsNewTemplate = (name: string) => {
+    const id = `tpl_${Date.now()}`
+    const created: ChartTemplate = {
+      ...activeTemplate,
+      id,
+      name,
+    }
+    setTemplates(prev => [...prev, created])
+    setActiveTemplateId(id)
+  }
+
+  const handleDeleteTemplate = (id: string) => {
+    setTemplates(prev => prev.filter(t => t.id !== id))
+    if (activeTemplateId === id) setActiveTemplateId('default')
+  }
+
+  // Stacked boxes helpers
   const swapBoxes = (index1: number, index2: number) => {
     if (index1 < 0 || index1 >= boxOrder.length || index2 < 0 || index2 >= boxOrder.length) return
     const newOrder = [...boxOrder]
@@ -111,9 +142,7 @@ export default function App() {
     e.dataTransfer.setData('text/plain', id)
   }
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-  }
+  const handleDragOver = (e: React.DragEvent) => e.preventDefault()
 
   const handleDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
@@ -133,7 +162,6 @@ export default function App() {
     setBoxHeights(prev => ({ ...prev, [id]: newH }))
   }
 
-  // ── Sidebar Horizontal Width Resizing ──
   const handleMouseDownSidebarResize = (e: React.MouseEvent) => {
     e.preventDefault()
     isResizingSidebar.current = true
@@ -143,8 +171,7 @@ export default function App() {
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!isResizingSidebar.current) return
       const deltaX = startSidebarX.current - moveEvent.clientX
-      const newW = Math.max(360, Math.min(800, startSidebarWidth.current + deltaX))
-      setSidebarWidth(newW)
+      setSidebarWidth(Math.max(360, Math.min(760, startSidebarWidth.current + deltaX)))
     }
 
     const handleMouseUp = () => {
@@ -157,24 +184,20 @@ export default function App() {
     window.addEventListener('mouseup', handleMouseUp)
   }
 
-  // ── Drawing Handlers ──
-  const handleAddDrawing = (el: DrawingElement) => setDrawings(prev => [...prev, el])
-  const handleClearDrawings = () => setDrawings([])
-  const handleUndoDrawing = () => setDrawings(prev => prev.slice(0, -1))
-
-  // ── Data hooks ──
-  const ohlcvQuery = useOHLCV(symbol.ticker, interval, period)
+  // Synced data hooks
   const strategyQuery = useStrategy(symbol.ticker, interval, period)
   const mtfQuery = useMTF(symbol.ticker)
   const newsQuery = useNews()
   const livePrice = useLivePrice(symbol.ticker)
   const journalStatsQuery = useJournalStats()
 
-  const isLoading = ohlcvQuery.isLoading || strategyQuery.isLoading
+  const isSyncing = strategyQuery.isFetching || strategyQuery.isLoading
+  const strategy = strategyQuery.data
+  const mtf = mtfQuery.data
+  const news = newsQuery.data
+  const openTradesCount = journalStatsQuery.data?.open_trades ?? 0
 
-  // ── Refresh ──
   const handleRefresh = useCallback(() => {
-    qc.invalidateQueries({ queryKey: ['ohlcv', symbol.ticker] })
     qc.invalidateQueries({ queryKey: ['strategy', symbol.ticker] })
     qc.invalidateQueries({ queryKey: ['mtf', symbol.ticker] })
     qc.invalidateQueries({ queryKey: ['news'] })
@@ -183,25 +206,14 @@ export default function App() {
     qc.invalidateQueries({ queryKey: ['statarb'] })
   }, [qc, symbol])
 
-  const candles = ohlcvQuery.data?.candles ?? []
-  const ema50 = ohlcvQuery.data?.ema50 ?? []
-  const stochrsi = ohlcvQuery.data?.stochrsi ?? []
-  const strategy = strategyQuery.data
-  const mtf = mtfQuery.data
-  const news = newsQuery.data
-  const openTradesCount = journalStatsQuery.data?.open_trades ?? 0
-
   const rightPanelTabs = [
-    { key: 'stacked', label: 'SWAPPABLE BOXES' },
-    { key: 'call',    label: 'CALL & PNL'      },
-    { key: 'news',    label: 'MACRO NEWS'      },
-    { key: 'steps',   label: 'STEPS'           },
-    { key: 'ai',      label: 'AI EVAL'         },
-    { key: 'statarb', label: 'STAT-ARB'        },
-    { key: 'mtf',     label: 'MTF'             },
+    { key: 'signal',  label: 'SIGNAL'   },
+    { key: 'aichat',  label: 'AI BOT'   },
+    { key: 'mtf',     label: 'MTF & ARB'},
+    { key: 'news',    label: 'NEWS'     },
+    { key: 'stacked', label: 'LAYOUT'   },
   ] as const
 
-  // ── Render Individual Swappable Box Contents (All components uncropped) ──
   const renderBoxContent = (id: string) => {
     switch (id) {
       case 'call':
@@ -209,51 +221,55 @@ export default function App() {
           <LiveCallBox
             strategy={strategy}
             symbol={symbol.ticker}
+            interval={interval}
+            currentPrice={livePrice?.price ?? null}
+            decimals={symbol.decimals}
+            syncing={isSyncing}
+            onLogSuccess={handleRefresh}
+          />
+        )
+      case 'aichat':
+        return (
+          <div className="h-[380px]">
+            <AIChatPanel
+              symbol={symbol}
+              interval={interval}
+              livePrice={livePrice}
+              strategy={strategy}
+              mtf={mtf}
+              news={news}
+            />
+          </div>
+        )
+      case 'news':
+        return (
+          <NewsPanel
+            news={news}
+            loading={newsQuery.isLoading}
+            currentSymbol={symbol.ticker}
+          />
+        )
+      case 'steps':
+        return (
+          <StepsPanel
+            strategy={strategy}
+            mtf={mtf}
+            symbol={symbol.ticker}
             currentPrice={livePrice?.price ?? null}
             decimals={symbol.decimals}
             onLogSuccess={handleRefresh}
           />
         )
-      case 'news':
-        return (
-          <div className="w-full">
-            <NewsPanel
-              news={news}
-              loading={newsQuery.isLoading}
-              currentSymbol={symbol.ticker}
-            />
-          </div>
-        )
-      case 'steps':
-        return (
-          <div className="w-full">
-            <StepsPanel
-              strategy={strategy}
-              mtf={mtf}
-              symbol={symbol.ticker}
-              currentPrice={livePrice?.price ?? null}
-              decimals={symbol.decimals}
-              onLogSuccess={handleRefresh}
-            />
-          </div>
-        )
       case 'others':
         return (
           <div className="p-3 space-y-3 bg-black">
-            <div className="border border-zinc-800">
-              <AIConfirmationPanel
-                strategy={strategy}
-                loading={strategyQuery.isLoading}
-              />
-            </div>
-            <div className="border border-zinc-800">
-              <StatArbPanel
-                strategy={strategy}
-                category={symbol.category}
-                currentSymbol={symbol.ticker}
-                onLogSuccess={handleRefresh}
-              />
-            </div>
+            <AIConfirmationPanel strategy={strategy} loading={isSyncing} />
+            <StatArbPanel
+              strategy={strategy}
+              category={symbol.category}
+              currentSymbol={symbol.ticker}
+              onLogSuccess={handleRefresh}
+            />
           </div>
         )
       default:
@@ -265,32 +281,22 @@ export default function App() {
     switch (id) {
       case 'call':
         return {
-          title: '1. What To Do · Current Call & PnL',
-          badge: strategy?.signal || 'WAIT',
+          title: `Signal & Call · ${interval.toUpperCase()}`,
+          badge: strategy?.signal || 'SYNCING',
           badgeColor: strategy?.signal?.includes('BUY')
             ? 'bg-emerald-950 text-emerald-400 border-emerald-500'
             : strategy?.signal?.includes('SELL')
             ? 'bg-red-950 text-red-400 border-red-500'
             : 'border-zinc-700 text-zinc-400',
         }
+      case 'aichat':
+        return { title: 'AI Prediction Bot', badge: 'BYO API KEY', badgeColor: 'border-white text-white' }
       case 'news':
-        return {
-          title: '2. Macro Calendar (CPI · FOMC · NFP)',
-          badge: 'ACTUAL / PREDICTED',
-          badgeColor: 'border-white text-white',
-        }
+        return { title: 'Macro Calendar', badge: 'CPI · FOMC · NFP', badgeColor: 'border-zinc-700 text-zinc-300' }
       case 'steps':
-        return {
-          title: '3. Strategy Steps Checklist',
-          badge: '50 EMA + STOCH',
-          badgeColor: 'border-zinc-700 text-zinc-300',
-        }
+        return { title: 'Strategy Steps', badge: '50 EMA + STOCH', badgeColor: 'border-zinc-700 text-zinc-300' }
       case 'others':
-        return {
-          title: '4. AI Confluence & Stat-Arb',
-          badge: `${strategy?.ai_confirmation?.confidence ?? 80}% CONF`,
-          badgeColor: 'border-zinc-700 text-zinc-300',
-        }
+        return { title: 'AI Eval & Stat-Arb', badge: `${strategy?.ai_confirmation?.confidence ?? 0}% CONF`, badgeColor: 'border-zinc-700 text-zinc-300' }
       default:
         return { title: id, badge: undefined, badgeColor: undefined }
     }
@@ -298,153 +304,73 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-black text-white font-mono">
-      {/* ── TOP HEADER ── */}
       <Header
         symbol={symbol}
+        customSymbols={customSymbols}
         livePrice={livePrice}
         interval={interval}
         onSymbol={handleSymbolChange}
         onInterval={handleInterval}
         onRefresh={handleRefresh}
-        isLoading={isLoading}
+        isLoading={isSyncing}
         decimals={symbol.decimals}
         view={view}
         onView={setView}
         openTradesCount={openTradesCount}
       />
 
-      {/* ── CONDITIONAL VIEW ROUTING ── */}
       {view === 'journal' ? (
         <div className="flex-1 overflow-hidden min-h-0">
           <TradingJournalView />
         </div>
       ) : (
-        /* ── TERMINAL VIEW ── */
         <div className="flex flex-1 overflow-hidden min-h-0">
-          {/* ─── LEFT: ONLY THE CHART (flex-grow) ─── */}
+          {/* ─── LEFT: DEFAULT TRADINGVIEW CHART + TEMPLATE BAR ─── */}
           <div className="flex flex-col flex-1 min-w-0 border-r border-border bg-black">
-            {/* Chart Top Toolbar */}
-            <ChartToolbar
-              chartType={chartType}
+            <ChartTemplateBar
+              symbol={symbol}
               interval={interval}
-              onChartType={setChartType}
-              onInterval={handleInterval}
-              isLoading={isLoading}
-              chartEngine={chartEngine}
-              onToggleEngine={setChartEngine}
-              stochKColor={stochKColor}
-              stochDColor={stochDColor}
-              onChangeStochColors={(k, d) => {
-                setStochKColor(k)
-                setStochDColor(d)
-              }}
-              candleUpColor={candleUpColor}
-              candleDownColor={candleDownColor}
-              onChangeCandleColors={(up, down) => {
-                setCandleUpColor(up)
-                setCandleDownColor(down)
-              }}
+              strategy={strategy}
+              isLoading={isSyncing}
+              templates={templates}
+              activeTemplate={activeTemplate}
+              onSelectTemplate={setActiveTemplateId}
+              onUpdateActiveTemplate={handleUpdateActiveTemplate}
+              onSaveAsNewTemplate={handleSaveAsNewTemplate}
+              onDeleteTemplate={handleDeleteTemplate}
+              lastSavedAt={lastSavedAt}
             />
 
-            {/* Main Chart Area */}
-            <div className="flex-1 min-h-0 relative bg-black flex flex-col">
-              {chartEngine === 'tradingview' ? (
-                // ── ACTUAL OFFICIAL TRADINGVIEW ADVANCED REAL-TIME CHART ──
-                <div className="flex-1 min-h-0 relative bg-black">
-                  <TradingViewAdvancedChart
-                    symbolTicker={symbol.ticker}
-                    interval={interval}
-                    stochKColor={stochKColor}
-                    stochDColor={stochDColor}
-                    candleUpColor={candleUpColor}
-                    candleDownColor={candleDownColor}
-                  />
-                </div>
-              ) : (
-                // ── CUSTOM QUANTSIGHT STRATEGY ENGINE WITH PLOTTED POSITION BOX ──
-                <div className="flex-1 flex flex-col min-h-0 relative">
-                  <div className="flex-1 flex min-h-0 relative">
-                    <DrawingToolbar
-                      activeTool={activeTool}
-                      onSelectTool={setActiveTool}
-                      onClear={handleClearDrawings}
-                      onUndo={handleUndoDrawing}
-                      drawingCount={drawings.length}
-                    />
-
-                    <div className="flex-1 relative min-h-0 bg-black overflow-hidden">
-                      <MainChart
-                        candles={candles}
-                        ema50={ema50}
-                        chartType={chartType}
-                        strategy={strategy}
-                        livePrice={livePrice?.price ?? null}
-                        decimals={symbol.decimals}
-                        candleUpColor={candleUpColor}
-                        candleDownColor={candleDownColor}
-                        onChartReady={setMainChart}
-                      />
-
-                      <DrawingOverlay
-                        activeTool={activeTool}
-                        drawings={drawings}
-                        onAddDrawing={handleAddDrawing}
-                        onToolUsed={() => {
-                          if (activeTool === 'horizontal') setActiveTool('cursor')
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="h-32 border-t border-border flex-shrink-0 bg-black flex">
-                    <div className="w-10 bg-zinc-950 border-r border-zinc-900 flex-shrink-0 flex items-center justify-center">
-                      <span className="text-[9px] text-zinc-600 -rotate-90 whitespace-nowrap font-bold tracking-widest">
-                        STOCH RSI
-                      </span>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <StochRSIChart
-                        data={stochrsi}
-                        mainChart={mainChart}
-                        kColor={stochKColor}
-                        dColor={stochDColor}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ── ON-CHART SL, TP & CALL HUD OVERLAY (Always visible on chart canvas) ── */}
-              <OnChartCallOverlay
-                strategy={strategy}
-                symbol={symbol}
-                currentPrice={livePrice?.price ?? null}
-                decimals={symbol.decimals}
-                onLogSuccess={handleRefresh}
+            <div className="flex-1 min-h-0 relative bg-[#131722]">
+              <TradingViewAdvancedChart
+                symbolTicker={symbol.ticker}
+                interval={interval}
+                template={activeTemplate}
+                onExternalSync={handleExternalSync}
               />
             </div>
           </div>
 
-          {/* ─── RESIZABLE SPLIT GRIP (Between Left Chart and Right Sidebar) ─── */}
+          {/* ─── RESIZE HANDLE ─── */}
           <div
             onMouseDown={handleMouseDownSidebarResize}
-            className="w-1.5 bg-zinc-950 hover:bg-white cursor-col-resize flex-shrink-0 transition-colors z-30"
-            title="Drag left/right to resize sidebar width"
+            className="w-1 bg-zinc-950 hover:bg-white cursor-col-resize flex-shrink-0 transition-colors z-30"
+            title="Drag to resize sidebar"
           />
 
-          {/* ─── RIGHT SIDEBAR: SWAPPABLE & ADJUSTABLE BOXES ─── */}
+          {/* ─── RIGHT SIDEBAR ─── */}
           <div
             style={{ width: `${sidebarWidth}px` }}
             className="flex-shrink-0 flex flex-col overflow-hidden bg-black border-l border-border"
           >
-            {/* ── Scrollable Sidebar Navbar ── */}
+            {/* Consistent Tab Navbar */}
             <div className="flex items-center border-b border-border flex-shrink-0 bg-zinc-950 overflow-x-auto scrollbar-thin select-none">
-              <div className="flex flex-nowrap items-center min-w-max">
+              <div className="flex flex-nowrap items-center w-full">
                 {rightPanelTabs.map(tab => (
                   <button
                     key={tab.key}
                     onClick={() => setActiveTab(tab.key)}
-                    className={`px-3.5 py-2.5 text-xs font-mono font-bold uppercase tracking-wider transition-colors border-r border-border whitespace-nowrap text-center ${
+                    className={`flex-1 px-3 py-2.5 text-2xs font-mono font-bold uppercase tracking-wider transition-colors border-r border-border last:border-r-0 whitespace-nowrap text-center ${
                       activeTab === tab.key
                         ? 'bg-white text-black'
                         : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
@@ -453,25 +379,80 @@ export default function App() {
                     {tab.label}
                   </button>
                 ))}
-
-                {/* Reset Box Layout Icon Button */}
-                {activeTab === 'stacked' && (
-                  <button
-                    onClick={() => setBoxOrder(['call', 'news', 'steps', 'others'])}
-                    className="px-3.5 py-2.5 text-zinc-400 hover:text-white border-r border-border text-xs whitespace-nowrap font-bold"
-                    title="Reset boxes to default order"
-                  >
-                    ↺ RESET ORDER
-                  </button>
-                )}
               </div>
             </div>
 
-            {/* Sidebar Body */}
             <div className="flex-1 overflow-hidden min-h-0 flex flex-col">
-              {/* ── MODE 1: SWAPPABLE & ADJUSTABLE STACKED BOXES (All Components Fully Visible) ── */}
+              {activeTab === 'signal' && (
+                <div className="h-full overflow-y-auto p-2.5 space-y-3 scrollbar-thin">
+                  <LiveCallBox
+                    strategy={strategy}
+                    symbol={symbol.ticker}
+                    interval={interval}
+                    currentPrice={livePrice?.price ?? null}
+                    decimals={symbol.decimals}
+                    syncing={isSyncing}
+                    onLogSuccess={handleRefresh}
+                  />
+                  <StepsPanel
+                    strategy={strategy}
+                    mtf={mtf}
+                    symbol={symbol.ticker}
+                    currentPrice={livePrice?.price ?? null}
+                    decimals={symbol.decimals}
+                    onLogSuccess={handleRefresh}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'aichat' && (
+                <div className="h-full flex flex-col overflow-hidden">
+                  <div className="flex-1 min-h-0">
+                    <AIChatPanel
+                      symbol={symbol}
+                      interval={interval}
+                      livePrice={livePrice}
+                      strategy={strategy}
+                      mtf={mtf}
+                      news={news}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'mtf' && (
+                <div className="h-full overflow-y-auto p-2.5 space-y-3 scrollbar-thin">
+                  <AIConfirmationPanel strategy={strategy} loading={isSyncing} />
+                  <MultiTimeframePanel mtf={mtf} loading={mtfQuery.isLoading} />
+                  <StatArbPanel
+                    strategy={strategy}
+                    category={symbol.category}
+                    currentSymbol={symbol.ticker}
+                    onLogSuccess={handleRefresh}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'news' && (
+                <div className="h-full overflow-hidden">
+                  <NewsPanel
+                    news={news}
+                    loading={newsQuery.isLoading}
+                    currentSymbol={symbol.ticker}
+                  />
+                </div>
+              )}
+
               {activeTab === 'stacked' && (
                 <div className="flex-1 overflow-y-auto space-y-3 p-2.5 bg-black scrollbar-thin">
+                  <div className="flex justify-end">
+                    <button
+                      onClick={() => setBoxOrder(['call', 'aichat', 'news', 'steps', 'others'])}
+                      className="px-2.5 py-1 text-3xs text-zinc-400 hover:text-white border border-border"
+                    >
+                      ↺ RESET LAYOUT
+                    </button>
+                  </div>
                   {boxOrder.map((boxId, idx) => {
                     const cfg = getBoxConfig(boxId)
                     return (
@@ -490,90 +471,12 @@ export default function App() {
                         onDragStart={handleDragStart}
                         onDragOver={handleDragOver}
                         onDrop={handleDrop}
-                        defaultAutoFit={true}
+                        defaultAutoFit={boxId !== 'aichat'}
                       >
                         {renderBoxContent(boxId)}
                       </SidebarBox>
                     )
                   })}
-                </div>
-              )}
-
-              {/* ── MODE 2: Full-Height CALL & PNL ── */}
-              {activeTab === 'call' && (
-                <div className="h-full overflow-y-auto p-2.5 space-y-3">
-                  <LiveCallBox
-                    strategy={strategy}
-                    symbol={symbol.ticker}
-                    currentPrice={livePrice?.price ?? null}
-                    decimals={symbol.decimals}
-                    onLogSuccess={handleRefresh}
-                  />
-                  <div>
-                    <TradeCallPanel
-                      strategy={strategy}
-                      loading={strategyQuery.isLoading}
-                      symbolName={symbol.ticker}
-                      onLogSuccess={handleRefresh}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* ── MODE 3: Full-Height MACRO NEWS ── */}
-              {activeTab === 'news' && (
-                <div className="h-full overflow-hidden">
-                  <NewsPanel
-                    news={news}
-                    loading={newsQuery.isLoading}
-                    currentSymbol={symbol.ticker}
-                  />
-                </div>
-              )}
-
-              {/* ── MODE 4: Full-Height STEPS ── */}
-              {activeTab === 'steps' && (
-                <div className="h-full overflow-hidden">
-                  <StepsPanel
-                    strategy={strategy}
-                    mtf={mtf}
-                    symbol={symbol.ticker}
-                    currentPrice={livePrice?.price ?? null}
-                    decimals={symbol.decimals}
-                    onLogSuccess={handleRefresh}
-                  />
-                </div>
-              )}
-
-              {/* ── MODE 5: Full-Height AI EVAL ── */}
-              {activeTab === 'ai' && (
-                <div className="h-full overflow-y-auto">
-                  <AIConfirmationPanel
-                    strategy={strategy}
-                    loading={strategyQuery.isLoading}
-                  />
-                </div>
-              )}
-
-              {/* ── MODE 6: Full-Height STAT-ARB ── */}
-              {activeTab === 'statarb' && (
-                <div className="h-full overflow-y-auto">
-                  <StatArbPanel
-                    strategy={strategy}
-                    category={symbol.category}
-                    currentSymbol={symbol.ticker}
-                    onLogSuccess={handleRefresh}
-                  />
-                </div>
-              )}
-
-              {/* ── MODE 7: Full-Height MTF MATRIX ── */}
-              {activeTab === 'mtf' && (
-                <div className="h-full overflow-y-auto">
-                  <MultiTimeframePanel
-                    mtf={mtf}
-                    loading={mtfQuery.isLoading}
-                  />
                 </div>
               )}
             </div>
